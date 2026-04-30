@@ -307,20 +307,45 @@ def nextLevel(app):
     app.level += 1
     app.scoreLine *= 2
 
+    # Reset player position and movement state
     app.playerX = app.scrollMargin
     app.playerY = app.scrollMargin
-    
-    app.dropletX  = app.width - app.margin
-    app.dropletY  = app.height - app.margin
-    app.dropletSpeed *= 1.5
+    app.playerVel = [0, 0]
+    app.playerAcc = (0, 0)
+    app.scrollX = 0
+    app.scrollY = 0
 
+    # Reset droplet
+    app.dropletX = app.width - app.margin
+    app.dropletY = app.height - app.margin
+    app.dropletSpeed *= 1.5
+    app.dropletTrack = []
+    app.path = []
+    app.pathTimer = 0
+    app.targetX = app.playerX
+    app.targetY = app.playerY
+
+    # Reset wormholes and map
     app.Blocks = [[False]*app.cols for row in range(app.rows)]
     app.walls = set()
     generateWalls(app, 20+app.level*20)
+    app.wormholes = set()
+    generateWormhole(app, 3)
+
+    # Reset timers and cooldowns
+    app.invincibleTimer = 0
+    app.flashCooldownTimer = 0
+    app.wormholeCooldown = 0
+
+    # Partial health restore on level up
+    app.health = min(app.maxHealth, app.health + 300)
 
     app.flock = []
     maxBoids = 80
     initFlock(app, min(maxBoids, 20 + 20 * app.level))
+
+    # Trigger level-up notification (show for 3 seconds = 150 frames)
+    app.levelNotifyTimer = 90
 
 #################################################
 # Droplet_Hunter
@@ -497,7 +522,22 @@ def drawNavMap(app,canvas):
     x1 = x0 + cellWidth
     y1 = y0 + cellHeight
     canvas.create_rectangle(oriX, oriY, oriX + app.cols*cellWidth, oriY + app.rows*cellHeight,
-                            fill = None, outline = 'white')
+                            fill = '#0a0a14', outline = 'white')
+
+    # Draw walls semi-transparently (muted blue-grey)
+    for wall in app.walls:
+        for (wr, wc) in wall.cells:
+            wx0 = oriX + wc * cellWidth
+            wy0 = oriY + wr * cellHeight
+            canvas.create_rectangle(wx0, wy0, wx0 + cellWidth, wy0 + cellHeight,
+                                    fill='#5566aa', outline='')
+
+    # Draw wormholes as small cyan dots
+    for wh in app.wormholes:
+        whx = oriX + wh.col * cellWidth + cellWidth // 2
+        why = oriY + wh.row * cellHeight + cellHeight // 2
+        canvas.create_oval(whx - 2, why - 2, whx + 2, why + 2,
+                           fill='#00ffcc', outline='')
 
     canvas.create_rectangle(x0, y0, x1, y1,
                             fill = 'purple', outline = 'purple',width = 5)
@@ -523,6 +563,20 @@ def drawDropletWarning(app, canvas):
                           fill='orange', outline='red', width=2)
     canvas.create_text(ax, ay - r - 12, text='DROPLET',
                        fill='red', font='System 9 bold')
+
+def drawLevelNotify(app, canvas):
+    # Fade out: full opacity for first 100 frames, fade during last 50
+    alpha = min(1.0, app.levelNotifyTimer / 50)
+    fontSize = int(48 * alpha) or 1
+    cx, cy = app.width // 2, app.height // 2
+    canvas.create_rectangle(cx - 220, cy - 60, cx + 220, cy + 60,
+                            fill='black', outline='#556688', width=3)
+    canvas.create_text(cx, cy - 15,
+                       text=f'LEVEL  {app.level}',
+                       fill='white', font=f'System {fontSize} bold')
+    canvas.create_text(cx, cy + 22,
+                       text='+300 HP  |  Speed Up!',
+                       fill='#aaddff', font=f'System 14 bold')
 
 def drawFlashCooldown(app, canvas):
     # Draw [W] flash cooldown bar next to speed/force bars
@@ -708,6 +762,7 @@ def gameMode_timerFired(app):
         if app.invincibleTimer > 0:   app.invincibleTimer -= 1
         if app.flashCooldownTimer > 0: app.flashCooldownTimer -= 1
         if app.wormholeCooldown > 0:  app.wormholeCooldown -= 1
+        if app.levelNotifyTimer > 0:  app.levelNotifyTimer -= 1
 
 def gameMode_redrawAll(app, canvas):
     canvas.create_image(app.width/2, app.height/2,
@@ -727,6 +782,8 @@ def gameMode_redrawAll(app, canvas):
     drawFlashCooldown(app,canvas)
     drawNavMap(app,canvas)
     drawDropletWarning(app,canvas)
+    if app.levelNotifyTimer > 0:
+        drawLevelNotify(app, canvas)
 
 #################################################
 # Main App
@@ -816,6 +873,7 @@ def appStarted(app):
     app.invincibleTimer = 0
     app.flashCooldownTimer = 0
     app.wormholeCooldown = 0
+    app.levelNotifyTimer = 0
 
     app.walls = set()
     app.wallWidth = 50
