@@ -33,22 +33,49 @@ def getPlayerBounds(app):
     (x1, y1) = (app.playerX+app.playerWidth/2,app.playerY+app.playerHeight/2)
     return (x0, y0, x1, y1)
     
-def generateWalls(app,count):
-    i = 0
-    while i < count:
-        row = int(random.randint(2, app.rows-3))
-        col = int(random.randint(2, app.cols-3))
-        # safe zone
-        safeRange = 10
-        if not app.Blocks[row][col] and not(2<=row<=safeRange and 2<=col<=safeRange):
-            i += 1
-            #rows,cols = generateSingleWall(app,row,col,3)
-            wall = Wall(row,col)
+def generateWalls(app, count):
+    safeRange = 10
+    placed = 0
+    maxAttempts = count * 40
+    attempts = 0
+    while placed < count and attempts < maxAttempts:
+        attempts += 1
+        row = random.randint(2, app.rows - 7)
+        col = random.randint(2, app.cols - 7)
+        length = random.randint(2, 5)
+        shape = random.choice(['horizontal', 'vertical', 'L_right', 'L_down'])
+
+        if shape == 'horizontal':
+            cells = [(row, col + k) for k in range(length)]
+        elif shape == 'vertical':
+            cells = [(row + k, col) for k in range(length)]
+        elif shape == 'L_right':
+            # vertical stem + horizontal arm to the right
+            stem = [(row + k, col) for k in range(length)]
+            arm  = [(row + length - 1, col + k) for k in range(1, length)]
+            cells = stem + arm
+        else:  # L_down
+            # horizontal stem + vertical arm downward
+            stem = [(row, col + k) for k in range(length)]
+            arm  = [(row + k, col + length - 1) for k in range(1, length)]
+            cells = stem + arm
+
+        # Validate: in bounds, no overlap, outside safe spawn zone
+        valid = True
+        for (r, c) in cells:
+            if not (0 <= r < app.rows and 0 <= c < app.cols):
+                valid = False; break
+            if app.Blocks[r][c]:
+                valid = False; break
+            if r <= safeRange and c <= safeRange:
+                valid = False; break
+
+        if valid:
+            wall = Wall(cells)
             app.walls.add(wall)
-            # for i in range(len(wall.rows)):
-            app.Blocks[wall.rows][wall.cols] = True
-            app.Blocks[wall.rows+1][wall.cols] = True
-            app.Blocks[wall.rows+2][wall.cols] = True
+            for (r, c) in cells:
+                app.Blocks[r][c] = True
+            placed += 1
             
 def generateSingleWall(app,row,col,length):
     rows = []
@@ -65,14 +92,27 @@ def generateSingleWall(app,row,col,length):
             rows.append(row1)
     return rows,cols
 
-def drawWalls(app,canvas):
+def drawWalls(app, canvas):
     sx = app.scrollX
     sy = app.scrollY
     for wall in app.walls:
-            (x0, y0, x1, y1) = getCellBounds(app,wall.rows,wall.cols)
-            (x00, y00, x11, y11) = getCellBounds(app,wall.rows+2,wall.cols)
-            fill = "gray"
-            canvas.create_rectangle(x0-sx, y0-sy, x11-sx, y11-sy, fill=fill)
+        cells_set = set(wall.cells)
+        # Fill each cell
+        for (r, c) in wall.cells:
+            (cx0, cy0, cx1, cy1) = getCellBounds(app, r, c)
+            canvas.create_rectangle(cx0-sx, cy0-sy, cx1-sx, cy1-sy,
+                                    fill='#2a2a3c', outline='#2a2a3c')
+        # Draw only exposed edges (edges not shared with another cell of the same wall)
+        for (r, c) in wall.cells:
+            (cx0, cy0, cx1, cy1) = getCellBounds(app, r, c)
+            if (r-1, c) not in cells_set:  # top edge — highlight (light source)
+                canvas.create_line(cx0-sx, cy0-sy, cx1-sx, cy0-sy, fill='#8899bb', width=2)
+            if (r+1, c) not in cells_set:  # bottom edge — shadow
+                canvas.create_line(cx0-sx, cy1-sy, cx1-sx, cy1-sy, fill='#3a4455', width=1)
+            if (r, c-1) not in cells_set:  # left edge — highlight
+                canvas.create_line(cx0-sx, cy0-sy, cx0-sx, cy1-sy, fill='#8899bb', width=2)
+            if (r, c+1) not in cells_set:  # right edge — shadow
+                canvas.create_line(cx1-sx, cy0-sy, cx1-sx, cy1-sy, fill='#3a4455', width=1)
 
 def generateWormhole(app,count):
     i = 0
@@ -135,6 +175,7 @@ def checkForFalling(app):
         app.wormholes.remove(wormhole)
         generateWormhole(app,1)
         app.score += 200
+        app.health = min(app.maxHealth, app.health + 80)  # wormhole heals 80 HP
 
 def getFlockTouch(app):
     for boid in app.flock:
@@ -142,10 +183,13 @@ def getFlockTouch(app):
             return boid
 
 def checkForTouch(app):
+    if app.invincibleTimer > 0:
+        return
     boid = getFlockTouch(app)
     if boid != None:
         app.flock.remove(boid)
-        removeHealth(app,50)
+        removeHealth(app, 50)
+        app.invincibleTimer = 50  # ~1 second at 20ms timer
 
 def boundsIntersect(app, boundsA, boundsB):
     # return l2<=r1 and t2<=b1 and l1<=r2 and t1<=b2
@@ -232,6 +276,9 @@ def removeHealth(app,amount):
         app.mode = 'endScreenMode'
     
 def drawPlayer(app,canvas):
+    # Flash every 4 frames while invincible
+    if app.invincibleTimer > 0 and app.invincibleTimer % 4 < 2:
+        return
     sx = app.scrollX
     sy = app.scrollY
     (x0, y0, x1, y1) = getPlayerBounds(app)
@@ -260,19 +307,45 @@ def nextLevel(app):
     app.level += 1
     app.scoreLine *= 2
 
+    # Reset player position and movement state
     app.playerX = app.scrollMargin
     app.playerY = app.scrollMargin
-    
-    app.dropletX  = app.width - app.margin
-    app.dropletY  = app.height - app.margin
-    app.dropletSpeed *= 1.5
+    app.playerVel = [0, 0]
+    app.playerAcc = (0, 0)
+    app.scrollX = 0
+    app.scrollY = 0
 
+    # Reset droplet
+    app.dropletX = app.width - app.margin
+    app.dropletY = app.height - app.margin
+    app.dropletSpeed *= 1.5
+    app.dropletTrack = []
+    app.path = []
+    app.pathTimer = 0
+    app.targetX = app.playerX
+    app.targetY = app.playerY
+
+    # Reset wormholes and map
     app.Blocks = [[False]*app.cols for row in range(app.rows)]
     app.walls = set()
     generateWalls(app, 20+app.level*20)
+    app.wormholes = set()
+    generateWormhole(app, 3)
+
+    # Reset timers and cooldowns
+    app.invincibleTimer = 0
+    app.flashCooldownTimer = 0
+    app.wormholeCooldown = 0
+
+    # Partial health restore on level up
+    app.health = min(app.maxHealth, app.health + 300)
 
     app.flock = []
-    initFlock(app,20+20*app.level)
+    maxBoids = 80
+    initFlock(app, min(maxBoids, 20 + 20 * app.level))
+
+    # Trigger level-up notification (show for 3 seconds = 150 frames)
+    app.levelNotifyTimer = 90
 
 #################################################
 # Droplet_Hunter
@@ -334,23 +407,30 @@ def astar(app, startval, endval):
                 children.append(new_node)
 
         for child in children:
-            if child not in closedList:
-                child.distance = current.distance + 1
-                child.heuristic = ((child.position[0] - end.position[0]) ** 2) + ((child.position[1] - end.position[1]) ** 2)
-                child.cost = child.distance + child.heuristic  
-            if child not in openList:                    
+            if child in closedList:
+                continue
+            child.distance = current.distance + 1
+            child.heuristic = ((child.position[0] - end.position[0]) ** 2) + ((child.position[1] - end.position[1]) ** 2)
+            child.cost = child.distance + child.heuristic
+            if child not in openList:
                 openList.append(child)
+    return []  # No path found
 
 def isMovable_Droplet(app, drow, dcol, row, col):
     return False
 
 def moveDroplet(app):
-    dRow, dCol = getCell(app, app.dropletX, app.dropletY)
-    pRow, pCol = getCell(app, app.playerX, app.playerY)
-    start = (dRow, dCol)
-    end = (pRow, pCol)
-    #cal the path
-    app.path = astar(app, start, end)
+    app.pathTimer += 1
+    # Recalculate A* path every 10 frames to avoid per-frame overhead
+    if app.pathTimer >= 10:
+        app.pathTimer = 0
+        dRow, dCol = getCell(app, app.dropletX, app.dropletY)
+        pRow, pCol = getCell(app, app.playerX, app.playerY)
+        start = (dRow, dCol)
+        end = (pRow, pCol)
+        result = astar(app, start, end)
+        if result:
+            app.path = result
     if len(app.path) > 1:
         row, col = app.path[1]
         (x0, y0, x1, y1) = getCellBounds(app, row, col)
@@ -369,7 +449,15 @@ def handleDroplet(app):
         if app.targetY > app.dropletY:
             app.dropletY += dropletSpeed
         else: app.dropletY -= dropletSpeed
-    else: removeHealth(app,200)
+    else:
+        # Reached intermediate waypoint: advance along cached path
+        if len(app.path) > 1:
+            app.path.pop(0)
+        # Only deal damage when droplet actually reaches the player
+        if distance(app.playerX, app.playerY, app.dropletX, app.dropletY) <= 30:
+            if app.invincibleTimer <= 0:
+                removeHealth(app, 200)
+                app.invincibleTimer = 50
 
 def drawDroplet(app,canvas):
     sx = app.scrollX
@@ -434,7 +522,22 @@ def drawNavMap(app,canvas):
     x1 = x0 + cellWidth
     y1 = y0 + cellHeight
     canvas.create_rectangle(oriX, oriY, oriX + app.cols*cellWidth, oriY + app.rows*cellHeight,
-                            fill = None, outline = 'white')
+                            fill = '#0a0a14', outline = 'white')
+
+    # Draw walls semi-transparently (muted blue-grey)
+    for wall in app.walls:
+        for (wr, wc) in wall.cells:
+            wx0 = oriX + wc * cellWidth
+            wy0 = oriY + wr * cellHeight
+            canvas.create_rectangle(wx0, wy0, wx0 + cellWidth, wy0 + cellHeight,
+                                    fill='#5566aa', outline='')
+
+    # Draw wormholes as small cyan dots
+    for wh in app.wormholes:
+        whx = oriX + wh.col * cellWidth + cellWidth // 2
+        why = oriY + wh.row * cellHeight + cellHeight // 2
+        canvas.create_oval(whx - 2, why - 2, whx + 2, why + 2,
+                           fill='#00ffcc', outline='')
 
     canvas.create_rectangle(x0, y0, x1, y1,
                             fill = 'purple', outline = 'purple',width = 5)
@@ -445,6 +548,51 @@ def drawNavMap(app,canvas):
     y1 = y0 + cellHeight
     canvas.create_rectangle(x0, y0, x1, y1,  
                             fill = 'orange', outline = 'orange',width = 5)
+
+def drawDropletWarning(app, canvas):
+    # Show edge indicator when droplet is off-screen
+    sx = app.dropletX - app.scrollX
+    sy = app.dropletY - app.scrollY
+    if 0 <= sx <= app.width and 0 <= sy <= app.height:
+        return
+    edgeMargin = 22
+    ax = max(edgeMargin, min(app.width - edgeMargin, sx))
+    ay = max(edgeMargin, min(app.height - edgeMargin, sy))
+    r = 9 if (app.time % 20) < 10 else 6  # pulsing size
+    canvas.create_polygon(ax, ay - r, ax + r, ay, ax, ay + r, ax - r, ay,
+                          fill='orange', outline='red', width=2)
+    canvas.create_text(ax, ay - r - 12, text='DROPLET',
+                       fill='red', font='System 9 bold')
+
+def drawLevelNotify(app, canvas):
+    # Fade out: full opacity for first 100 frames, fade during last 50
+    alpha = min(1.0, app.levelNotifyTimer / 50)
+    fontSize = int(48 * alpha) or 1
+    cx, cy = app.width // 2, app.height // 2
+    canvas.create_rectangle(cx - 220, cy - 60, cx + 220, cy + 60,
+                            fill='black', outline='#556688', width=3)
+    canvas.create_text(cx, cy - 15,
+                       text=f'LEVEL  {app.level}',
+                       fill='white', font=f'System {fontSize} bold')
+    canvas.create_text(cx, cy + 22,
+                       text='+300 HP  |  Speed Up!',
+                       fill='#aaddff', font=f'System 14 bold')
+
+def drawFlashCooldown(app, canvas):
+    # Draw [W] flash cooldown bar next to speed/force bars
+    x0, x1 = 50, 60
+    totalHeight = app.width // 3
+    barTop = app.height - 30 - totalHeight
+    barBottom = app.height - 10
+    canvas.create_rectangle(x0, barTop, x1, barBottom,
+                            fill=None, outline='white', width=1)
+    if app.flashCooldownTimer > 0:
+        ratio = app.flashCooldownTimer / 150
+        fillH = totalHeight * ratio
+        canvas.create_rectangle(x0, barBottom - fillH, x1, barBottom,
+                                fill='cyan', outline='cyan', width=1)
+    canvas.create_text((x0 + x1) // 2, barTop - 10, text='W',
+                       fill='white', font='System 9 bold')
 
 # Boids
 def initFlock(app,amount):
@@ -563,11 +711,11 @@ def earnTimeScore(app):
 
 # gameMode_Control
 def gameMode_mousePressed(app, event):
-    # if not app.isGameOver:
-    x = event.x + app.scrollX
-    y = event.y + app.scrollY
-        #checkForNewWallHit(app)
-    putWormhole(app,x,y)
+    if app.wormholeCooldown <= 0 and len(app.wormholes) < 5:
+        x = event.x + app.scrollX
+        y = event.y + app.scrollY
+        putWormhole(app, x, y)
+        app.wormholeCooldown = 100  # ~2 seconds cooldown between placements
    
 
 def gameMode_keyPressed(app, event):
@@ -593,7 +741,9 @@ def gameMode_keyPressed(app, event):
         elif event.key == "Space":  
             slowDown(app)
         elif (event.key.lower() == "w"):
-            flashPlayer(app)
+            if app.flashCooldownTimer <= 0:
+                flashPlayer(app)
+                app.flashCooldownTimer = 150  # 3 second cooldown
         elif (event.key.lower() == "b"): app.mode = 'splashScreenMode'
 
 def gameMode_timerFired(app):
@@ -608,6 +758,11 @@ def gameMode_timerFired(app):
         app.time += 1
         earnTimeScore(app)
         app.spriteCounter = (1+app.spriteCounter) % len(app.sprites_1)
+
+        if app.invincibleTimer > 0:   app.invincibleTimer -= 1
+        if app.flashCooldownTimer > 0: app.flashCooldownTimer -= 1
+        if app.wormholeCooldown > 0:  app.wormholeCooldown -= 1
+        if app.levelNotifyTimer > 0:  app.levelNotifyTimer -= 1
 
 def gameMode_redrawAll(app, canvas):
     canvas.create_image(app.width/2, app.height/2,
@@ -624,7 +779,11 @@ def gameMode_redrawAll(app, canvas):
     drawHealth(app,canvas)
     drawBoundary(app,canvas)
     drawSpeed(app,canvas)
+    drawFlashCooldown(app,canvas)
     drawNavMap(app,canvas)
+    drawDropletWarning(app,canvas)
+    if app.levelNotifyTimer > 0:
+        drawLevelNotify(app, canvas)
 
 #################################################
 # Main App
@@ -708,7 +867,13 @@ def appStarted(app):
     app.targetY = app.playerY
     app.pathVal = 0
     app.path = []
+    app.pathTimer = 0
     app.dropletSpeed = 4
+
+    app.invincibleTimer = 0
+    app.flashCooldownTimer = 0
+    app.wormholeCooldown = 0
+    app.levelNotifyTimer = 0
 
     app.walls = set()
     app.wallWidth = 50
@@ -730,9 +895,6 @@ def appStarted(app):
     loadSprites(app)
 
 def playGame():   
-    # (rows, cols, cellWidth, cellHeight, margin) = gameDimensions()
-    # width = roundHalfUp(cellWidth*cols + margin*2)
-    # height = roundHalfUp(cellHeight*rows + margin*2)
     width = 1000
     height = 600
     runApp(width=width, height=height)
