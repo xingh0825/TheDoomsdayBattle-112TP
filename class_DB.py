@@ -16,16 +16,9 @@ class IsoRec:
         (isoX,isoY))#up
 
 class Wall:
-    def __init__(self,rows,cols):
-        self.rows = rows
-        self.cols = cols
-        # self.absx0 = x0
-        # self.absx1 = x1
-        # self.absy0 = y0
-        # self.absy1 = y1
-
-    # def getWallBounds(self):
-    #     return (self.absx0, self.absy0, self.absx1, self.absy1)
+    def __init__(self, cells):
+        # cells: list of (row, col) tuples that this wall occupies
+        self.cells = cells
 
 class Wormhole:
     def __init__(self,row,col,cx,cy,size):
@@ -69,7 +62,7 @@ class Node():
         return f"Node at {self.position} with f={self.cost}"
 
     def __hash__(self):
-        return hash((self.parent, self.position, self.distance, self.heuristic, self.cost)) 
+        return hash(self.position)
 
 
 #################################################
@@ -114,7 +107,10 @@ def multiplyVector(v, n):
 def divideVector(v, n):
     return [v[0] / n, v[1] / n]
 
-def distance(p1, p2):
+def distance(p1, p2, p3=None, p4=None):
+    # Support both distance((x1,y1),(x2,y2)) and distance(x1,y1,x2,y2)
+    if p3 is not None and p4 is not None:
+        return ((p3 - p1)**2 + (p4 - p2)**2)**0.5
     return ((p1[0] - p2[0])**2 + (p1[1] - p2[1])**2)**0.5
 
 # flocking from https://thecodingtrain.com/CodingChallenges/124-flocking-boids
@@ -245,9 +241,8 @@ class Boid(object):
             self.acc = addVector(self.acc, playerCohesion)
 
     def update(self, app):
-        # update position
+        # update position (wrap around map boundaries)
         self.pos = addVectorWrapAround(self.pos, self.vel, app.absWidth, app.absHeight)
-        self.pos = addVector(self.pos, self.vel)
         # update velocity
         self.vel = addVector(self.vel, self.acc)
         if distance([0, 0], self.vel) > self.maxSpeed:
